@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AirPulse | Professional Monitoring</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+  body {
+    font-family: 'Inter', sans-serif;
+    overflow-x: hidden;
+    background-color: #0f172a;
+    color: #cbd5e1;
+  }
+  .glass-card {
+    background: rgba(15, 23, 42, 0.8);
+    backdrop-filter: blur(12px);
+  }
+  .pulse {
+    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.7; }
+  }
+</style>
+</head>
+<body class="min-h-screen">
+
+<div class="max-w-6xl mx-auto px-6 py-12">
+  <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-12 gap-4">
+    <div>
+      <h1 class="text-4xl font-black tracking-tight text-white uppercase italic">
+        Air<span class="text-emerald-400">Pulse</span>
+      </h1>
+      <p class="text-slate-500 font-medium">Real-time Environmental Intelligence</p>
+    </div>
+    <div id="location-badge" class="bg-emerald-500/10 border border-emerald-500/20 px-4 py-2 rounded-xl text-xs font-mono text-emerald-400 shadow-lg">
+      SATELLITE SYNCING...
+    </div>
+  </header>
+
+  <main class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+    <section class="glass-card p-10 rounded-[2.5rem] border border-slate-800 flex flex-col items-center justify-center relative overflow-hidden">
+      <div id="aqi-progress" class="absolute top-0 left-0 w-full h-1 bg-slate-800"></div>
+      <h2 class="text-slate-500 uppercase tracking-[0.2em] text-[10px] font-bold mb-6">Air Quality Index</h2>
+      <div id="aqi-value" class="text-9xl font-black tracking-tighter transition-all duration-700">-</div>
+      <div id="aqi-label" class="text-xl font-bold mt-4 uppercase tracking-[0.15em] text-slate-600 italic">Detecting...</div>
+    </section>
+
+    <section class="lg:col-span-2 glass-card p-8 rounded-[2.5rem] border border-slate-800 shadow-2xl">
+      <div class="flex justify-between items-center mb-8">
+        <h3 class="text-lg font-bold text-white tracking-tight">
+          Pollutant Distribution <span class="text-slate-600 font-normal text-sm ml-2">(μg/m³)</span>
+        </h3>
+      </div>
+      <div class="h-64">
+        <canvas id="airChart"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <section id="metrics-grid" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4 mt-8"></section>
+
+  <footer class="mt-24 py-10 border-t border-slate-900 flex flex-col items-center gap-4 text-center">
+    <div class="text-slate-500 text-sm font-medium">
+      &copy; 2026 AirPulse Environmental Systems. Data synced via Global Nodes. <br>B Teja Sri & N Satish Kumar
+    </div>
+    <div class="flex gap-6 text-[10px] uppercase tracking-widest text-slate-700 font-bold">
+      <span>Public Data</span>
+      <span>OpenWeather API</span>
+      <span>v2.1.0-PRO</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+  const CONFIG = {
+    API_KEY: 'YOUR_OPENWEATHER_API_KEY_HERE', // Replace with your API key for real calls
+    AQI_THEMES: [
+      { label: "Excellent", color: "#10b981" },
+      { label: "Fair", color: "#fbbf24" },
+      { label: "Moderate", color: "#f97316" },
+      { label: "Poor", color: "#ef4444" },
+      { label: "Hazardous", color: "#a855f7" }
+    ],
+    POLLUTANT_MAPPING: {
+      pm2_5: "PM2.5",
+      pm10: "PM10",
+      no2: "NO₂",
+      so2: "SO₂",
+      co: "CO",
+      o3: "O₃",
+      nh3: "NH₃",
+      no: "NO"
+    }
+  };
+
+  const DOM = {
+    aqiValue: document.getElementById('aqi-value'),
+    aqiLabel: document.getElementById('aqi-label'),
+    aqiProgress: document.getElementById('aqi-progress'),
+    locationBadge: document.getElementById('location-badge'),
+    metricsGrid: document.getElementById('metrics-grid'),
+    ctx: document.getElementById('airChart').getContext('2d'),
+  };
+
+  let airChart = null;
+
+  const mockData = {
+    main: { aqi: 3 },
+    components: {
+      pm2_5: 12.3,
+      pm10: 25.1,
+      no2: 15.6,
+      so2: 9.8,
+      co: 2.4,
+      o3: 18.7,
+      nh3: 3.5,
+      no: 5.2
+    }
+  };
+
+  const init = () => {
+    if (!navigator.geolocation) {
+      updateStatus('Geolocation not supported', true);
+      // Use mock coordinates for demo
+      updateUI(mockData, {lat: 51.51, lon: -0.13});
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        // Uncomment below to use real API fetch in production
+        // fetchAirQuality(pos.coords.latitude, pos.coords.longitude);
+        // For demo here, simulate with mock data:
+        updateUI(mockData, {lat: pos.coords.latitude, lon: pos.coords.longitude});
+      },
+      err => {
+        console.warn("Location denied or unavailable, showing mock data.");
+        updateUI(mockData, {lat: 51.51, lon: -0.13}); // London
+      },
+      { timeout: 10000 }
+    );
+  };
+
+  /*
+  const fetchAirQuality = async (lat, lon) => {
+    try {
+      const res = await fetch(`https://api.openweathermap.org/data/2.5/air_pollution?lat=${lat}&lon=${lon}&appid=${CONFIG.API_KEY}`);
+      if (!res.ok) throw new Error(`Status: ${res.status}`);
+      const json = await res.json();
+      updateUI(json.list[0], { lat, lon });
+    } catch (e) {
+      updateStatus("System Offline", true);
+      DOM.locationBadge.innerText = "API AUTH ERROR";
+      console.error("AirPulse System Failure:", e);
+    }
+  };
+  */
+
+  const updateUI = (data, { lat, lon }) => {
+    const { aqi } = data.main;
+    const pollutants = data.components;
+    const theme = CONFIG.AQI_THEMES[Math.max(0, Math.min(aqi - 1, CONFIG.AQI_THEMES.length - 1))];
+
+    DOM.aqiValue.textContent = aqi;
+    DOM.aqiValue.style.color = theme.color;
+
+    if (!DOM.aqiValue.classList.contains('pulse')) {
+      DOM.aqiValue.classList.add('pulse');
+    }
+
+    DOM.aqiLabel.textContent = theme.label;
+    DOM.aqiLabel.style.color = theme.color;
+    DOM.aqiProgress.style.backgroundColor = theme.color;
+    DOM.aqiProgress.style.width = `${(aqi / 5) * 100}%`;
+
+    const latSuffix = lat >= 0 ? 'N' : 'S';
+    const lonSuffix = lon >= 0 ? 'E' : 'W';
+    DOM.locationBadge.textContent = `COORDS: ${Math.abs(lat).toFixed(2)}°${latSuffix} / ${Math.abs(lon).toFixed(2)}°${lonSuffix}`;
+
+    DOM.metricsGrid.innerHTML = Object.entries(pollutants)
+      .map(([key, val]) => `
+        <div
+          class="bg-slate-900 border border-slate-800 p-4 rounded-2xl hover:border-slate-700 transition-all duration-300 group"
+          title="${key.toUpperCase()}"
+        >
+          <div class="text-[9px] font-black uppercase text-slate-600 group-hover:text-emerald-500 mb-1 transition-colors">
+            ${CONFIG.POLLUTANT_MAPPING[key] || key.toUpperCase()}
+          </div>
+          <div class="text-lg font-bold text-white tracking-tight">${val}</div>
+        </div>
+      `).join('');
+
+    renderChart(pollutants, theme.color);
+  };
+
+  const renderChart = (pollutants, activeColor) => {
+    if (airChart) airChart.destroy();
+
+    const gradient = DOM.ctx.createLinearGradient(0, 0, 0, 300);
+    gradient.addColorStop(0, activeColor);
+    gradient.addColorStop(1, 'rgba(15, 23, 42, 0)');
+
+    airChart = new Chart(DOM.ctx, {
+      type: 'bar',
+      data: {
+        labels: Object.keys(pollutants).map(k => CONFIG.POLLUTANT_MAPPING[k] || k.toUpperCase()),
+        datasets: [{
+          data: Object.values(pollutants),
+          backgroundColor: gradient,
+          borderColor: activeColor,
+          borderWidth: 1,
+          borderRadius: 8,
+          barThickness: 20,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: {
+            beginAtZero: true,
+            grid: { color: 'rgba(255,255,255,0.03)' },
+            ticks: { color: '#475569', font: { size: 10 } }
+          },
+          x: {
+            grid: { display: false },
+            ticks: { color: '#94a3b8', font: { size: 10, weight: 'bold' } }
+          }
+        }
+      }
+    });
+  };
+
+  const updateStatus = (message, isError) => {
+    DOM.aqiLabel.textContent = message;
+    DOM.aqiLabel.style.color = isError ? '#ef4444' : '#94a3b8';
+  };
+
+  init();
+</script>
+</body>
+</html>
